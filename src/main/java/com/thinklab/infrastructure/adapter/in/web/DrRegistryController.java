@@ -3,7 +3,7 @@ package com.thinklab.infrastructure.adapter.in.web;
 import com.thinklab.application.dto.request.InitiateRecoveryPlanRequest;
 import com.thinklab.application.dto.request.ReportRecoveryExerciseRequest;
 import com.thinklab.application.dto.request.UpdateRecoveryPlanRequest;
-import com.thinklab.application.dto.response.PromiseResponse;
+import com.thinklab.kit.promises.PromiseResponse;
 import com.thinklab.application.dto.response.AuditEntryResponse;
 import com.thinklab.application.dto.response.RecoveryPlanResponse;
 import com.thinklab.application.dto.response.RecoveryExerciseResponse;

@@ -16,7 +16,7 @@ import com.thinklab.application.usecase.RetrieveRecoveryPlanUseCase;
 import com.thinklab.application.usecase.RetrieveRecoveryExerciseUseCase;
 import com.thinklab.application.usecase.RetrieveRecoveryExercisesUseCase;
 import com.thinklab.application.usecase.RetrievePromisesUseCase;
-import com.thinklab.application.dto.response.PromiseResponse;
+import com.thinklab.kit.promises.PromiseResponse;
 import com.thinklab.application.usecase.UpdateRecoveryPlanUseCase;
 import com.thinklab.domain.model.RecoveryPlan.PlanStatus;
 import com.thinklab.domain.model.RecoveryPlan.Readiness;
