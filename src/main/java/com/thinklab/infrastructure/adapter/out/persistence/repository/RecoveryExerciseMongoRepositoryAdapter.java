@@ -1,22 +1,16 @@
 package com.thinklab.infrastructure.adapter.out.persistence.repository;
 
-import com.mongodb.ConnectionString;
-import com.mongodb.MongoClientSettings;
-import com.mongodb.MongoWriteException;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Sorts;
-import com.mongodb.reactivestreams.client.MongoClient;
 import com.mongodb.reactivestreams.client.MongoCollection;
 import com.thinklab.domain.model.RecoveryExercise;
 import com.thinklab.domain.model.RecoveryExercise.ExerciseKind;
 import com.thinklab.domain.repository.RecoveryExerciseRepository;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryExerciseDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryExerciseDocument.RecoveryExercisePersistenceMapper;
-import io.micronaut.context.annotation.Property;
+import com.thinklab.kit.data.MongoFailures;
+import com.thinklab.kit.data.ServiceDatabase;
 import jakarta.inject.Singleton;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.codecs.configuration.CodecRegistry;
-import org.bson.codecs.pojo.PojoCodecProvider;
 import org.bson.conversions.Bson;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -24,7 +18,6 @@ import reactor.core.publisher.Mono;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -39,31 +32,21 @@ public class RecoveryExerciseMongoRepositoryAdapter implements RecoveryExerciseR
     private static final String FIELD_ID = "_id";
     private static final String FIELD_ORGANISATION = "organisationId";
 
-    private static final CodecRegistry POJO_CODEC_REGISTRY = CodecRegistries.fromRegistries(
-            MongoClientSettings.getDefaultCodecRegistry(),
-            CodecRegistries.fromProviders(PojoCodecProvider.builder().automatic(true).build())
-    );
+    private final ServiceDatabase database;
 
-    private final MongoClient mongoClient;
-    private final String database;
-
-    public RecoveryExerciseMongoRepositoryAdapter(MongoClient mongoClient, @Property(name = "mongodb.uri") String mongoUri) {
-        this.mongoClient = mongoClient;
-        String configured = new ConnectionString(Objects.requireNonNull(mongoUri, "mongodb.uri cannot be null.")).getDatabase();
-        this.database = configured != null ? configured : RecoveryPlanMongoRepositoryAdapter.DEFAULT_DATABASE;
+    public RecoveryExerciseMongoRepositoryAdapter(ServiceDatabase database) {
+        this.database = database;
     }
 
     private MongoCollection<RecoveryExerciseDocument> getCollection() {
-        return mongoClient.getDatabase(database).getCollection(COLLECTION_NAME, RecoveryExerciseDocument.class).withCodecRegistry(POJO_CODEC_REGISTRY);
+        return database.collection(COLLECTION_NAME, RecoveryExerciseDocument.class);
     }
 
     @Override
     public Mono<Stored> create(RecoveryExercise exercise) {
         return Mono.from(getCollection().insertOne(RecoveryExercisePersistenceMapper.toDocument(exercise)))
                 .map(result -> new Stored(exercise, true))
-                .onErrorResume(MongoWriteException.class, error -> error.getError().getCode() == RecoveryPlanMongoRepositoryAdapter.DUPLICATE_KEY
-                        ? findByNaturalKey(exercise.getOrganisationId(), exercise.getPlanId(), exercise.getKind(), exercise.getStartedAt()).map(existing -> new Stored(existing, false))
-                        : Mono.error(error));
+                .onErrorResume(MongoFailures::isDuplicateKey, error -> findByNaturalKey(exercise.getOrganisationId(), exercise.getPlanId(), exercise.getKind(), exercise.getStartedAt()).map(existing -> new Stored(existing, false)));
     }
 
     @Override

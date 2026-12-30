@@ -20,6 +20,7 @@ import com.thinklab.domain.model.RecoveryExercise.Outcome;
 import com.thinklab.domain.model.RecoveryExercise.ExerciseKind;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryPlanDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryPlanDocument.RecoveryPlanPersistenceMapper;
+import com.thinklab.kit.data.ServiceDatabase;
 import org.bson.BsonDocument;
 import org.bson.BsonObjectId;
 import org.bson.conversions.Bson;
@@ -65,7 +66,6 @@ class RecoveryPlanMongoAdapterTest {
         MongoDatabase database = mock(MongoDatabase.class);
         collection = mock(MongoCollection.class);
         when(client.getDatabase("dr_test")).thenReturn(database);
-        when(client.getDatabase("thinklab_it_dr_registry_db")).thenReturn(database);
         when(database.getCollection("recovery_plans", RecoveryPlanDocument.class)).thenReturn(collection);
         when(collection.withCodecRegistry(any())).thenReturn(collection);
     }
@@ -186,7 +186,7 @@ class RecoveryPlanMongoAdapterTest {
         RecoveryPlan plan = plan();
         when(collection.insertOne(any(RecoveryPlanDocument.class))).thenReturn(Mono.just(InsertOneResult.acknowledged(new BsonObjectId(new ObjectId()))));
         finds(plan);
-        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(client, URI);
+        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(plan)).expectNext(plan).verifyComplete();
         StepVerifier.create(adapter.findById(plan.getId(), org)).assertNext(found -> assertEquals(plan.getId(), found.getId())).verifyComplete();
@@ -198,18 +198,17 @@ class RecoveryPlanMongoAdapterTest {
     }
 
     @Test
-    @DisplayName("a duplicate name is a 409 of the domain, on create or on a rename; any other write error passes through; the URI may omit the database")
+    @DisplayName("a duplicate name is a 409 of the domain, on create or on a rename; any other write error passes through")
     void duplicates() {
         RecoveryPlan plan = plan();
         when(collection.insertOne(any(RecoveryPlanDocument.class))).thenReturn(Mono.error(writeError(11000))).thenReturn(Mono.error(writeError(1)));
         when(collection.updateOne(any(Bson.class), any(Bson.class))).thenReturn(Mono.error(writeError(11000))).thenReturn(Mono.error(writeError(2)));
-        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(client, "mongodb://localhost:27017");
+        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(plan)).expectError(DuplicateRecoveryPlanException.class).verify();
         StepVerifier.create(adapter.create(plan)).expectError(MongoWriteException.class).verify();
         StepVerifier.create(adapter.save(plan, PlanStatus.ACTIVE, plan.getAuditTrail().get(1))).expectError(DuplicateRecoveryPlanException.class).verify();
         StepVerifier.create(adapter.save(plan, PlanStatus.ACTIVE, plan.getAuditTrail().get(1))).expectError(MongoWriteException.class).verify();
-        assertThrows(NullPointerException.class, () -> new RecoveryPlanMongoRepositoryAdapter(client, null));
     }
 
     @Test
@@ -219,7 +218,7 @@ class RecoveryPlanMongoAdapterTest {
         when(collection.updateOne(any(Bson.class), any(Bson.class)))
                 .thenReturn(Mono.just(UpdateResult.acknowledged(1, 1L, null)))
                 .thenReturn(Mono.just(UpdateResult.acknowledged(0, 0L, null)));
-        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(client, URI);
+        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.save(plan, PlanStatus.ACTIVE, plan.getAuditTrail().get(1))).verifyComplete();
         StepVerifier.create(adapter.save(plan, PlanStatus.ACTIVE, plan.getAuditTrail().get(1))).expectError(InvalidRecoveryPlanStatusException.class).verify();
@@ -235,7 +234,7 @@ class RecoveryPlanMongoAdapterTest {
     @DisplayName("an exercise moves the last exercise forward only when it finished later; one that did not pass writes nothing else")
     void recordNotPassed() {
         when(collection.updateOne(any(Bson.class), any(Bson.class))).thenReturn(Mono.just(UpdateResult.acknowledged(1, 1L, null)));
-        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(client, URI);
+        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.recordExercise(UUID.randomUUID(), org, exercise(ExerciseKind.FAILOVER, Outcome.FAILED))).verifyComplete();
         StepVerifier.create(adapter.recordExercise(UUID.randomUUID(), org, exercise(ExerciseKind.TABLETOP, Outcome.PARTIAL))).verifyComplete();
@@ -254,7 +253,7 @@ class RecoveryPlanMongoAdapterTest {
     @DisplayName("a passed failover or full recovery records itself as the last pass and as the last measured one, with how long it took and what it lost, only when newer")
     void recordMeasuredPass() {
         when(collection.updateOne(any(Bson.class), any(Bson.class))).thenReturn(Mono.just(UpdateResult.acknowledged(1, 1L, null)));
-        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(client, URI);
+        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.recordExercise(UUID.randomUUID(), org, exercise(ExerciseKind.FULL_RECOVERY, Outcome.SUCCEEDED))).verifyComplete();
 
@@ -273,7 +272,7 @@ class RecoveryPlanMongoAdapterTest {
     @DisplayName("a passed walk through the runbook counts as a pass but measures no recovery: the last measured pass is left alone")
     void recordTabletopPass() {
         when(collection.updateOne(any(Bson.class), any(Bson.class))).thenReturn(Mono.just(UpdateResult.acknowledged(1, 1L, null)));
-        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(client, URI);
+        RecoveryPlanMongoRepositoryAdapter adapter = new RecoveryPlanMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.recordExercise(UUID.randomUUID(), org, exercise(ExerciseKind.TABLETOP, Outcome.SUCCEEDED))).verifyComplete();
 

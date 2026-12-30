@@ -1,12 +1,8 @@
 package com.thinklab.infrastructure.adapter.out.persistence.repository;
 
-import com.mongodb.ConnectionString;
-import com.mongodb.MongoClientSettings;
-import com.mongodb.MongoWriteException;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
-import com.mongodb.reactivestreams.client.MongoClient;
 import com.mongodb.reactivestreams.client.MongoCollection;
 import com.thinklab.domain.exception.DuplicateRecoveryPlanException;
 import com.thinklab.domain.exception.InvalidRecoveryPlanStatusException;
@@ -18,11 +14,9 @@ import com.thinklab.domain.repository.RecoveryPlanRepository;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryPlanDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryPlanDocument.AuditEntryDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryPlanDocument.RecoveryPlanPersistenceMapper;
-import io.micronaut.context.annotation.Property;
+import com.thinklab.kit.data.MongoFailures;
+import com.thinklab.kit.data.ServiceDatabase;
 import jakarta.inject.Singleton;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.codecs.configuration.CodecRegistry;
-import org.bson.codecs.pojo.PojoCodecProvider;
 import org.bson.conversions.Bson;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +24,6 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -43,9 +36,7 @@ import java.util.UUID;
 public class RecoveryPlanMongoRepositoryAdapter implements RecoveryPlanRepository {
 
     private static final Logger log = LoggerFactory.getLogger(RecoveryPlanMongoRepositoryAdapter.class);
-    static final String DEFAULT_DATABASE = "thinklab_it_dr_registry_db";
     static final String COLLECTION_NAME = "recovery_plans";
-    static final int DUPLICATE_KEY = 11000;
     private static final String FIELD_ID = "_id";
     private static final String FIELD_ORGANISATION = "organisationId";
     private static final String FIELD_STATUS = "status";
@@ -53,22 +44,14 @@ public class RecoveryPlanMongoRepositoryAdapter implements RecoveryPlanRepositor
     private static final String FIELD_LAST_PASSED = "lastPassedAt";
     private static final String FIELD_LAST_MEASURED = "lastMeasuredAt";
 
-    private static final CodecRegistry POJO_CODEC_REGISTRY = CodecRegistries.fromRegistries(
-            MongoClientSettings.getDefaultCodecRegistry(),
-            CodecRegistries.fromProviders(PojoCodecProvider.builder().automatic(true).build())
-    );
+    private final ServiceDatabase database;
 
-    private final MongoClient mongoClient;
-    private final String database;
-
-    public RecoveryPlanMongoRepositoryAdapter(MongoClient mongoClient, @Property(name = "mongodb.uri") String mongoUri) {
-        this.mongoClient = mongoClient;
-        String configured = new ConnectionString(Objects.requireNonNull(mongoUri, "mongodb.uri cannot be null.")).getDatabase();
-        this.database = configured != null ? configured : DEFAULT_DATABASE;
+    public RecoveryPlanMongoRepositoryAdapter(ServiceDatabase database) {
+        this.database = database;
     }
 
     private MongoCollection<RecoveryPlanDocument> getCollection() {
-        return mongoClient.getDatabase(database).getCollection(COLLECTION_NAME, RecoveryPlanDocument.class).withCodecRegistry(POJO_CODEC_REGISTRY);
+        return database.collection(COLLECTION_NAME, RecoveryPlanDocument.class);
     }
 
     @Override
@@ -77,7 +60,7 @@ public class RecoveryPlanMongoRepositoryAdapter implements RecoveryPlanRepositor
 
         return Mono.from(getCollection().insertOne(RecoveryPlanPersistenceMapper.toDocument(plan)))
                 .map(result -> plan)
-                .onErrorMap(MongoWriteException.class, error -> duplicate(error, plan));
+                .onErrorMap(MongoFailures::isDuplicateKey, error -> duplicate(plan));
     }
 
     @Override
@@ -110,7 +93,7 @@ public class RecoveryPlanMongoRepositoryAdapter implements RecoveryPlanRepositor
                 .flatMap(result -> result.getMatchedCount() == 0
                         ? Mono.error(new InvalidRecoveryPlanStatusException("RecoveryPlan was changed by someone else while this change was being recorded; read it again and retry."))
                         : Mono.<Void>empty())
-                .onErrorMap(MongoWriteException.class, error -> duplicate(error, plan));
+                .onErrorMap(MongoFailures::isDuplicateKey, error -> duplicate(plan));
     }
 
     @Override
@@ -136,8 +119,7 @@ public class RecoveryPlanMongoRepositoryAdapter implements RecoveryPlanRepositor
         return passed.then(Mono.from(getCollection().updateOne(newerMeasure, measured))).then();
     }
 
-    private static Throwable duplicate(MongoWriteException error, RecoveryPlan plan) {
-        return error.getError().getCode() == DUPLICATE_KEY
-                ? new DuplicateRecoveryPlanException("A recovery plan named '" + plan.getName() + "' already exists in this organisation.") : error;
+    private static DuplicateRecoveryPlanException duplicate(RecoveryPlan plan) {
+        return new DuplicateRecoveryPlanException("A recovery plan named '" + plan.getName() + "' already exists in this organisation.");
     }
 }
