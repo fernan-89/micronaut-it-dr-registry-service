@@ -15,6 +15,7 @@ import com.thinklab.domain.model.RecoveryExercise.ExerciseKind;
 import com.thinklab.domain.repository.RecoveryExerciseRepository.Filter;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryExerciseDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.RecoveryExerciseDocument.RecoveryExercisePersistenceMapper;
+import com.thinklab.kit.data.ServiceDatabase;
 import org.bson.BsonDocument;
 import org.bson.BsonObjectId;
 import org.bson.conversions.Bson;
@@ -60,7 +61,6 @@ class RecoveryExerciseMongoAdapterTest {
         MongoDatabase database = mock(MongoDatabase.class);
         collection = mock(MongoCollection.class);
         when(client.getDatabase("dr_test")).thenReturn(database);
-        when(client.getDatabase("thinklab_it_dr_registry_db")).thenReturn(database);
         when(database.getCollection("recovery_exercises", RecoveryExerciseDocument.class)).thenReturn(collection);
         when(collection.withCodecRegistry(any())).thenReturn(collection);
     }
@@ -128,12 +128,11 @@ class RecoveryExerciseMongoAdapterTest {
         RecoveryExercise exercise = exercise(Outcome.SUCCEEDED);
         when(collection.insertOne(any(RecoveryExerciseDocument.class))).thenReturn(Mono.just(InsertOneResult.acknowledged(new BsonObjectId(new ObjectId()))));
         finds(exercise);
-        RecoveryExerciseMongoRepositoryAdapter adapter = new RecoveryExerciseMongoRepositoryAdapter(client, "mongodb://localhost:27017");
+        RecoveryExerciseMongoRepositoryAdapter adapter = new RecoveryExerciseMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(exercise)).assertNext(stored -> assertTrue(stored.created())).verifyComplete();
         StepVerifier.create(adapter.findById(exercise.getId(), org)).assertNext(found -> assertEquals(exercise.getId(), found.getId())).verifyComplete();
         StepVerifier.create(adapter.findByNaturalKey(org, exercise.getPlanId(), ExerciseKind.FAILOVER, exercise.getStartedAt())).expectNextCount(1).verifyComplete();
-        assertThrows(NullPointerException.class, () -> new RecoveryExerciseMongoRepositoryAdapter(client, null));
     }
 
     @Test
@@ -142,7 +141,7 @@ class RecoveryExerciseMongoAdapterTest {
         RecoveryExercise exercise = exercise(Outcome.SUCCEEDED);
         when(collection.insertOne(any(RecoveryExerciseDocument.class))).thenReturn(Mono.error(writeError(11000))).thenReturn(Mono.error(writeError(1)));
         finds(exercise);
-        RecoveryExerciseMongoRepositoryAdapter adapter = new RecoveryExerciseMongoRepositoryAdapter(client, URI);
+        RecoveryExerciseMongoRepositoryAdapter adapter = new RecoveryExerciseMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(exercise)).assertNext(stored -> {
             assertFalse(stored.created());
@@ -156,7 +155,7 @@ class RecoveryExerciseMongoAdapterTest {
     void list() {
         RecoveryExercise exercise = exercise(Outcome.SUCCEEDED);
         FindPublisher<RecoveryExerciseDocument> publisher = finds(exercise);
-        RecoveryExerciseMongoRepositoryAdapter adapter = new RecoveryExerciseMongoRepositoryAdapter(client, URI);
+        RecoveryExerciseMongoRepositoryAdapter adapter = new RecoveryExerciseMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.findAll(org, new Filter(null, null, null), 5)).expectNextCount(1).verifyComplete();
         StepVerifier.create(adapter.findAll(org, new Filter(exercise.getPlanId(), ExerciseKind.FAILOVER, Outcome.FAILED), 7)).expectNextCount(1).verifyComplete();
